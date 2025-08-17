@@ -28,6 +28,7 @@ if(NOT CMAKE_EXPORT_COMPILE_COMMANDS)
     set(CMAKE_EXPORT_COMPILE_COMMANDS "YES" CACHE STRING "" FORCE)
 endif()
 
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 file(GLOB_RECURSE cpp_src src/*.cpp)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_property(
@@ -58,12 +59,21 @@ include(FetchContent)
 # Options for using a package manager (e.g., vcpkg) for certain dependencies
 option(USE_SYSTEM_BENCHMARK "Use system benchmark" OFF)
 set(BUILD_TESTING OFF)
+
+set(WITH_PROTOBUF OFF)
+set(WITH_GUI OFF)
+set(WITH_CSCORE OFF)
+set(WITH_WPILIB OFF)
+set(WITH_SIMULATION_MODULES OFF)
 fetchcontent_declare(
-    Sleipnir
-    GIT_REPOSITORY https://github.com/calcmogul/Sleipnir
-    GIT_TAG allwpilib-downgrade-to-cpp20
+    wpilib
+    GIT_REPOSITORY https://github.com/KangarooKoala/allwpilib
+    GIT_TAG swerve-discretize
+    EXCLUDE_FROM_ALL
 )
-fetchcontent_makeavailable(Sleipnir)
+fetchcontent_makeavailable(wpilib)
+find_package(NILibraries REQUIRED)
+target_link_libraries(wpiutil ${NI_LIBRARIES})
 
 # benchmark dependency
 option(BENCHMARK_ENABLE_TESTING "Enable testing of the benchmark library." OFF)
@@ -80,4 +90,4 @@ if(NOT USE_SYSTEM_BENCHMARK)
 else()
     find_package(benchmark CONFIG REQUIRED)
 endif()
-target_link_libraries(SleipnirBench PRIVATE benchmark::benchmark Sleipnir)
+target_link_libraries(SleipnirBench PRIVATE benchmark::benchmark wpimath)

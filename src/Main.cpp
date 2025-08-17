@@ -2,102 +2,56 @@
 // Copyright (c) Gold856
 
 #include <benchmark/benchmark.h>
-#include <functional>
-#include <tuple>
-#include <sleipnir/optimization/problem.hpp>
-#include <sleipnir/autodiff/variable.hpp>
-// #include <print>
-constexpr auto ks = 0.20996;
-constexpr auto kg = 0.49136;
-constexpr auto kv = 0.57408;
-constexpr auto ka = 0.020402;
-constexpr auto Vmax = 12;
-constexpr auto a = 93.333;
 
-constexpr auto A = -kv / ka;
-constexpr auto B = 1 / ka;
-constexpr auto U1 = Vmax - ks - kg;
-constexpr auto U2 = -Vmax + ks - kg;
-std::tuple<double, double> current_state = {0.0, 0.0};
-std::tuple<double, double> goal_state = {10.0, 0.0};
+#include <wpi/array.h>
+#include <wpi/print.h>
 
-auto trapezoid_profile(slp::Variable v, std::tuple<double, double> state,
-                       double a) {
-  return std::get<0>(state) +
-         (slp::pow(v, 2) - std::pow(std::get<1>(state), 2)) / (2 * a);
-}
-auto exponential_profile(slp::Variable v, std::tuple<double, double> state,
-                         double A, double B, double U) {
-  return std::get<0>(state) - std::get<1>(state) / A + v / A -
-         (((B * U) / std::pow(A, 2)) *
-          slp::log((A * v + B * U) / (A * std::get<1>(state) + B * U)));
-}
-auto inflection_point(std::string_view name,
-                      std::function<slp::Variable(slp::Variable)> accelerate,
-                      std::function<slp::Variable(slp::Variable)> brake,
-                      float guess) {
-  auto problem = slp::Problem();
-  auto v = problem.decision_variable();
-  auto difference = brake(v) - accelerate(v);
-  problem.minimize(difference * difference);
-  v.set_value(guess);
-
-  problem.solve({.tolerance = 1e-3, .diagnostics = false});
-
-  //   std::println("{}: v: {}; x err: {}", name, v.value(),
-  //                (brake(v) - accelerate(v)).value());
-  return v.value();
-}
-
-void Sleipnir_MotionProfile_TrapezoidTrapezoid(benchmark::State& state) {
+#include <frc/estimator/DifferentialDrivePoseEstimator.h>
+#include <frc/estimator/DifferentialDrivePoseEstimator3d.h>
+#include <frc/geometry/Ellipse2d.h>
+#include <frc/geometry/Pose2d.h>
+#include <frc/geometry/Pose3d.h>
+#include <frc/geometry/Rotation2d.h>
+#include <frc/geometry/Rotation3d.h>
+#include <frc/kinematics/DifferentialDriveOdometry.h>
+#include <frc/kinematics/DifferentialDriveOdometry3d.h>
+#include <frc/kinematics/SD2.h>
+#include <frc/kinematics/SwerveDesaturator.h>
+#include <frc/kinematics/SwerveDriveKinematics.h>
+#include <units/length.h>
+#include <units/math.h>
+#include <units/time.h>
+frc::ChassisSpeeds continuousSpeeds{4_mps, 0_mps, 3_rad_per_s};
+units::second_t dt = 0.02_s;
+units::meters_per_second_t maxModuleSpeed = 1_mps;
+wpi::array<frc::Translation2d, 4> modules{
+    frc::Translation2d{1_m, 1_m}, frc::Translation2d{1_m, -1_m},
+    frc::Translation2d{-1_m, 1_m}, frc::Translation2d{-1_m, -1_m}};
+frc::SwerveDriveKinematics<4> kinematics{modules};
+void SwerveDesaturator_FullSolve(benchmark::State& state) {
   for (auto _ : state) {
-    inflection_point(
-        "trapezoid-trapezoid",
-        [=](slp::Variable v) { return trapezoid_profile(v, current_state, a); },
-        [=](slp::Variable v) { return trapezoid_profile(v, goal_state, -a); },
-        0.5);
+    frc::SwerveDesaturator::DesaturatedDiscretize(continuousSpeeds, dt,
+                                                  maxModuleSpeed, modules);
   }
 }
-BENCHMARK(Sleipnir_MotionProfile_TrapezoidTrapezoid);
+BENCHMARK(SwerveDesaturator_FullSolve);
 
-void Sleipnir_MotionProfile_ExponentialExponential(benchmark::State& state) {
+void SwerveDesaturator_SD2(benchmark::State& state) {
   for (auto _ : state) {
-    inflection_point(
-        "exponential-exponential",
-        [=](slp::Variable v) {
-          return exponential_profile(v, current_state, A, B, U1);
-        },
-        [=](slp::Variable v) {
-          return exponential_profile(v, goal_state, A, B, U2);
-        },
-        0.5);
+    sd2::DesaturatedDiscretize(continuousSpeeds, dt, maxModuleSpeed, modules);
   }
 }
-BENCHMARK(Sleipnir_MotionProfile_ExponentialExponential);
+BENCHMARK(SwerveDesaturator_SD2);
 
-void Sleipnir_MotionProfile_TrapezoidExponential(benchmark::State& state) {
+void SwerveDesaturator_Separate(benchmark::State& state) {
   for (auto _ : state) {
-    inflection_point(
-        "trapezoid-exponential",
-        [=](slp::Variable v) { return trapezoid_profile(v, current_state, a); },
-        [=](slp::Variable v) {
-          return exponential_profile(v, goal_state, A, B, U2);
-        },
-        0.5);
+    frc::ChassisSpeeds discretized =
+        frc::ChassisSpeeds::Discretize(continuousSpeeds, dt);
+    wpi::array<frc::SwerveModuleState, 4> moduleStates =
+        kinematics.ToSwerveModuleStates(discretized);
+    kinematics.DesaturateWheelSpeeds(&moduleStates, maxModuleSpeed);
   }
 }
-BENCHMARK(Sleipnir_MotionProfile_TrapezoidExponential);
+BENCHMARK(SwerveDesaturator_Separate);
 
-void Sleipnir_MotionProfile_ExponentialTrapezoid(benchmark::State& state) {
-  for (auto _ : state) {
-    inflection_point(
-        "exponential-trapezoid",
-        [=](slp::Variable v) {
-          return exponential_profile(v, current_state, A, B, U1);
-        },
-        [=](slp::Variable v) { return trapezoid_profile(v, goal_state, -a); },
-        0.5);
-  }
-}
-BENCHMARK(Sleipnir_MotionProfile_ExponentialTrapezoid);
 BENCHMARK_MAIN();
